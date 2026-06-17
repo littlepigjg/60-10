@@ -90,6 +90,10 @@ class SignalingClient {
     this.send({ type: 'annotation', annotation });
   }
 
+  lockAnnotation(annotationId, locked) {
+    this.send({ type: 'lock-annotation', annotationId, locked });
+  }
+
   clearAnnotations() {
     this.send({ type: 'clear-annotations' });
   }

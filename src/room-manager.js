@@ -47,24 +47,57 @@ class RoomManager {
   addAnnotation(code, annotation) {
     const room = this.rooms.get(code);
     if (room) {
-      room.annotations.push(annotation);
-      return annotation;
+      const existing = room.annotations.findIndex(a => a.id === annotation.id);
+      if (existing >= 0) {
+        room.annotations[existing] = { ...room.annotations[existing], ...annotation };
+        return room.annotations[existing];
+      } else {
+        room.annotations.push(annotation);
+        return annotation;
+      }
     }
     return null;
   }
 
-  clearAnnotations(code) {
+  updateAnnotationLock(code, annotationId, locked, clientId) {
     const room = this.rooms.get(code);
-    if (room) {
-      room.annotations = [];
+    if (!room) return { success: false, reason: '房间不存在' };
+
+    const annotation = room.annotations.find(a => a.id === annotationId);
+    if (!annotation) return { success: false, reason: '标注不存在' };
+
+    if (clientId !== annotation.authorId && clientId !== room.hostId) {
+      return { success: false, reason: '无权限操作此标注' };
+    }
+
+    annotation.locked = locked;
+    return { success: true, annotation };
+  }
+
+  clearAnnotations(code, clientId) {
+    const room = this.rooms.get(code);
+    if (!room) return;
+
+    if (clientId === room.hostId) {
+      room.annotations = room.annotations.filter(a => a.locked);
+    } else {
+      room.annotations = room.annotations.filter(a => a.locked || a.authorId !== clientId);
     }
   }
 
-  deleteAnnotation(code, annotationId) {
+  deleteAnnotation(code, annotationId, clientId) {
     const room = this.rooms.get(code);
-    if (room) {
-      room.annotations = room.annotations.filter(a => a.id !== annotationId);
+    if (!room) return false;
+
+    const annotation = room.annotations.find(a => a.id === annotationId);
+    if (!annotation) return false;
+
+    if (annotation.locked && clientId !== annotation.authorId && clientId !== room.hostId) {
+      return false;
     }
+
+    room.annotations = room.annotations.filter(a => a.id !== annotationId);
+    return true;
   }
 
   getAnnotations(code) {

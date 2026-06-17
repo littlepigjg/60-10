@@ -165,10 +165,14 @@
     annotation.receiveAnnotation(msg.annotation);
   });
 
-  signaling.on('clear-annotations', () => {
-    annotation.annotations = [];
+  signaling.on('clear-annotations', (msg) => {
+    if (msg.remainingAnnotations) {
+      annotation.annotations = msg.remainingAnnotations;
+    } else {
+      annotation.annotations = annotation.annotations.filter(a => a.locked);
+    }
     annotation.render();
-    UI.toast('标注已被清空');
+    UI.toast('标注已被清空（锁定的标注已保留）');
   });
 
   signaling.on('disconnected', () => {

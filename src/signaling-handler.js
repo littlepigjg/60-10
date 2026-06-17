@@ -61,6 +61,9 @@ class SignalingHandler {
       case 'annotation':
         this.handleAnnotation(ws, msg);
         break;
+      case 'lock-annotation':
+        this.handleLockAnnotation(ws, msg);
+        break;
       case 'clear-annotations':
         this.handleClearAnnotations(ws);
         break;
@@ -224,7 +227,8 @@ class SignalingHandler {
     };
 
     if (annotation.__delete) {
-      this.roomManager.deleteAnnotation(ws.roomCode, annotation.id);
+      const deleted = this.roomManager.deleteAnnotation(ws.roomCode, annotation.id, ws.id);
+      if (!deleted) return;
     } else {
       this.roomManager.addAnnotation(ws.roomCode, annotation);
     }
@@ -235,12 +239,32 @@ class SignalingHandler {
     }, ws.id);
   }
 
+  handleLockAnnotation(ws, msg) {
+    if (!ws.roomCode) return;
+    const result = this.roomManager.updateAnnotationLock(
+      ws.roomCode,
+      msg.annotationId,
+      msg.locked,
+      ws.id
+    );
+
+    if (result.success) {
+      this.broadcastToRoom(ws.roomCode, {
+        type: 'annotation',
+        annotation: result.annotation
+      });
+    }
+  }
+
   handleClearAnnotations(ws) {
     if (!ws.roomCode) return;
     const room = this.roomManager.getRoom(ws.roomCode);
     if (!room) return;
-    this.roomManager.clearAnnotations(ws.roomCode);
-    this.broadcastToRoom(ws.roomCode, { type: 'clear-annotations' });
+    this.roomManager.clearAnnotations(ws.roomCode, ws.id);
+    this.broadcastToRoom(ws.roomCode, {
+      type: 'clear-annotations',
+      remainingAnnotations: this.roomManager.getAnnotations(ws.roomCode)
+    });
   }
 
   handleToggleAudio(ws, msg) {

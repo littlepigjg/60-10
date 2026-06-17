@@ -62,6 +62,15 @@ class AnnotationManager {
 
   _onDown(e) {
     const { x, y, normX, normY } = this.getCoords(e);
+
+    if (this.currentTool === 'lock') {
+      const annotation = this.getAnnotationAt(normX, normY);
+      if (annotation) {
+        this.toggleLock(annotation);
+      }
+      return;
+    }
+
     this.isDrawing = true;
     this.startX = x;
     this.startY = y;
@@ -139,6 +148,7 @@ class AnnotationManager {
     const threshold = this.eraserRadius / Math.min(rect.width, rect.height);
     for (let i = this.annotations.length - 1; i >= 0; i--) {
       const a = this.annotations[i];
+      if (a.locked) continue;
       if (this._annotationNearPoint(a, nx, ny, threshold)) {
         if (!a._markedForDelete) {
           a._markedForDelete = true;
@@ -201,7 +211,7 @@ class AnnotationManager {
     } else {
       const existing = this.annotations.findIndex(x => x.id === a.id);
       if (existing >= 0) {
-        this.annotations[existing] = a;
+        this.annotations[existing] = { ...this.annotations[existing], ...a };
       } else {
         this.annotations.push(a);
       }
@@ -209,14 +219,32 @@ class AnnotationManager {
     this.render();
   }
 
+  getAnnotationAt(nx, ny) {
+    const rect = this.canvas.getBoundingClientRect();
+    const threshold = 10 / Math.min(rect.width, rect.height);
+    for (let i = this.annotations.length - 1; i >= 0; i--) {
+      const a = this.annotations[i];
+      if (this._annotationNearPoint(a, nx, ny, threshold)) {
+        return a;
+      }
+    }
+    return null;
+  }
+
+  toggleLock(annotation) {
+    if (!annotation) return;
+    const newLocked = !annotation.locked;
+    this.signaling.lockAnnotation(annotation.id, newLocked);
+  }
+
   clearAll() {
-    this.annotations = [];
+    this.annotations = this.annotations.filter(a => a.locked);
     this.render();
     this.signaling.clearAnnotations();
   }
 
   undo() {
-    const myAnns = this.annotations.filter(a => a.authorId === this.signaling.clientId);
+    const myAnns = this.annotations.filter(a => a.authorId === this.signaling.clientId && !a.locked);
     if (myAnns.length === 0) return;
     const last = myAnns[myAnns.length - 1];
     this.annotations = this.annotations.filter(a => a.id !== last.id);
@@ -226,7 +254,13 @@ class AnnotationManager {
 
   setTool(tool) {
     this.currentTool = tool;
-    this.canvas.style.cursor = tool === 'eraser' ? 'cell' : 'crosshair';
+    if (tool === 'eraser') {
+      this.canvas.style.cursor = 'cell';
+    } else if (tool === 'lock') {
+      this.canvas.style.cursor = 'pointer';
+    } else {
+      this.canvas.style.cursor = 'crosshair';
+    }
   }
 
   setColor(color) {
@@ -264,6 +298,8 @@ class AnnotationManager {
     const s = toPx(a.startX, a.startY);
     const e = toPx(a.endX, a.endY);
 
+    let bbox = null;
+
     if (a.type === 'pen' && a.points) {
       this.ctx.beginPath();
       a.points.forEach((p, i) => {
@@ -272,13 +308,16 @@ class AnnotationManager {
         else this.ctx.lineTo(pt.x, pt.y);
       });
       this.ctx.stroke();
+      bbox = this._getPenBBox(a.points, toPx);
     } else if (a.type === 'line') {
       this.ctx.beginPath();
       this.ctx.moveTo(s.x, s.y);
       this.ctx.lineTo(e.x, e.y);
       this.ctx.stroke();
+      bbox = { x: Math.min(s.x, e.x), y: Math.min(s.y, e.y), w: Math.abs(e.x - s.x), h: Math.abs(e.y - s.y) };
     } else if (a.type === 'arrow') {
       this._drawArrow(s.x, s.y, e.x, e.y);
+      bbox = { x: Math.min(s.x, e.x), y: Math.min(s.y, e.y), w: Math.abs(e.x - s.x), h: Math.abs(e.y - s.y) };
     } else if (a.type === 'circle') {
       const cx = (s.x + e.x) / 2;
       const cy = (s.y + e.y) / 2;
@@ -287,13 +326,60 @@ class AnnotationManager {
       this.ctx.beginPath();
       this.ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
       this.ctx.stroke();
+      bbox = { x: cx - rx, y: cy - ry, w: rx * 2, h: ry * 2 };
     } else if (a.type === 'rect') {
       const x = Math.min(s.x, e.x);
       const y = Math.min(s.y, e.y);
       const w = Math.abs(e.x - s.x);
       const h = Math.abs(e.y - s.y);
       this.ctx.strokeRect(x, y, w, h);
+      bbox = { x, y, w, h };
     }
+
+    if (a.locked && bbox) {
+      this._drawLockIcon(bbox.x + bbox.w, bbox.y);
+    }
+
+    this.ctx.restore();
+  }
+
+  _getPenBBox(points, toPx) {
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    points.forEach(p => {
+      const pt = toPx(p.x, p.y);
+      minX = Math.min(minX, pt.x);
+      minY = Math.min(minY, pt.y);
+      maxX = Math.max(maxX, pt.x);
+      maxY = Math.max(maxY, pt.y);
+    });
+    return { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
+  }
+
+  _drawLockIcon(x, y) {
+    const size = 16;
+    const cx = x + size / 2;
+    const cy = y - size / 2;
+
+    this.ctx.save();
+    this.ctx.fillStyle = '#fbbf24';
+    this.ctx.strokeStyle = '#92400e';
+    this.ctx.lineWidth = 1.5;
+
+    this.ctx.beginPath();
+    this.ctx.roundRect(cx - size / 2 + 2, cy - 2, size - 4, size - 4, 2);
+    this.ctx.fill();
+    this.ctx.stroke();
+
+    this.ctx.beginPath();
+    this.ctx.arc(cx, cy - size / 4, size / 4, Math.PI, 0, false);
+    this.ctx.strokeStyle = '#92400e';
+    this.ctx.lineWidth = 2;
+    this.ctx.stroke();
+
+    this.ctx.fillStyle = '#92400e';
+    this.ctx.beginPath();
+    this.ctx.arc(cx, cy + 2, 2, 0, Math.PI * 2);
+    this.ctx.fill();
 
     this.ctx.restore();
   }
